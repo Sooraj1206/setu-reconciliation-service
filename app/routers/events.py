@@ -27,15 +27,26 @@ VALID_EVENT_TYPES = {e.value for e in models.EventType}
                     }
                 }
             },
-        }
+        },
+        409: {
+            "description": "The event ID or transaction identity conflicts with previously accepted data.",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": "event_id 'evt-123' was already used with a different payload"
+                    }
+                }
+            },
+        },
     },
 )
 def ingest_event(event: schemas.EventIn, db: Session = Depends(get_db)):
     """
     Ingest a single payment lifecycle event.
 
-    Idempotent: submitting the same `event_id` again returns
-    status="duplicate_ignored" and leaves transaction state untouched.
+    A retry with the same recorded event data returns status="duplicate_ignored".
+    Reusing an event ID with changed recorded data, or changing a transaction's
+    merchant, amount, or currency, returns HTTP 409.
     """
     if event.event_type not in VALID_EVENT_TYPES:
         raise HTTPException(
@@ -43,7 +54,11 @@ def ingest_event(event: schemas.EventIn, db: Session = Depends(get_db)):
             detail=f"Unsupported event_type '{event.event_type}'. Must be one of {sorted(VALID_EVENT_TYPES)}",
         )
 
-    status, txn = crud.ingest_event(db, event)
+    try:
+        status, txn = crud.ingest_event(db, event)
+    except crud.EventConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     return schemas.IngestResponse(
         status=status,
         event_id=event.event_id,

@@ -20,24 +20,41 @@ class EventIn(BaseModel):
         }
     )
 
-    event_id: str = Field(..., description="Globally unique ID for this event; used for idempotency.")
+    event_id: str = Field(
+        ..., min_length=1, description="Globally unique ID for this event; used for idempotency."
+    )
     event_type: str = Field(
         ..., description="One of payment_initiated | payment_processed | payment_failed | settled"
     )
     transaction_id: str = Field(
-        ..., json_schema_extra={"example": "2f86e94c-239c-4302-9874-75f28e3474ee"}
+        ..., min_length=1, json_schema_extra={"example": "2f86e94c-239c-4302-9874-75f28e3474ee"}
     )
-    merchant_id: str = Field(..., json_schema_extra={"example": "merchant_2"})
+    merchant_id: str = Field(..., min_length=1, json_schema_extra={"example": "merchant_2"})
     merchant_name: Optional[str] = Field(None, json_schema_extra={"example": "FreshBasket"})
-    amount: float = Field(..., json_schema_extra={"example": 15248.29})
-    currency: str = Field("INR", json_schema_extra={"example": "INR"})
+    amount: float = Field(..., allow_inf_nan=False, json_schema_extra={"example": 15248.29})
+    currency: str = Field("INR", min_length=1, json_schema_extra={"example": "INR"})
     timestamp: datetime = Field(
         ..., json_schema_extra={"example": "2026-01-08T12:11:58.085567+00:00"}
     )
 
+    @field_validator("event_id", "transaction_id", "merchant_id", "currency")
+    @classmethod
+    def identifier_must_not_be_blank(cls, v: str) -> str:
+        normalized = v.strip()
+        if not normalized:
+            raise ValueError("value must not be blank")
+        return normalized
+
+    @field_validator("merchant_name")
+    @classmethod
+    def normalize_merchant_name(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        return v.strip() or None
+
     @field_validator("amount")
     @classmethod
-    def amount_must_be_positive(cls, v: float) -> float:
+    def amount_must_be_nonnegative(cls, v: float) -> float:
         if v < 0:
             raise ValueError("amount must be >= 0")
         return v

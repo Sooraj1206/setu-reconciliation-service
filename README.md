@@ -206,9 +206,17 @@ Returns `202` with:
   "transaction_settlement_status": "unsettled"
 }
 ```
-Resubmitting the exact same `event_id` returns `status: "duplicate_ignored"` and leaves
-transaction state untouched — the event log is not double-written and no other field is
-recomputed.
+Resubmitting an event with the same recorded facts returns `status: "duplicate_ignored"`
+and leaves transaction state untouched. Timestamps are compared as UTC instants, so
+equivalent timezone offsets are treated as the same event. Reusing an `event_id` with
+different recorded event data returns `409 Conflict`; it is never silently treated as a
+duplicate. `merchant_name` is display metadata rather than a persisted event fact, so a
+duplicate request does not update it. A transaction can have many events with distinct
+event IDs, but its `merchant_id`, `amount`, and `currency` must remain consistent across
+those events. Conflicting transaction identity data also returns `409 Conflict` without
+adding an event or changing transaction state. A new `event_id` represents a distinct
+event, even when its other fields match an existing event. Blank identifiers and negative
+or non-finite amounts are rejected with `422` before database work begins.
 
 ### `GET /transactions`
 List transactions. Query params: `merchant_id`, `payment_status`
@@ -249,13 +257,33 @@ array explaining why it was flagged:
 pytest -v
 ```
 
-13 tests cover: idempotent ingestion (exact duplicate resubmission does not double-write
-or corrupt state), out-of-order event handling, the full success lifecycle, input
-validation (`422` on unknown event types), `404` on unknown transactions, filtering and
-pagination on `/transactions`, and all three discrepancy types on `/reconciliation`.
+39 API tests cover: exact and concurrent duplicate ingestion, conflicting event-ID reuse,
+transaction identity consistency, timestamp ordering, conflicting terminal events arriving
+out of order or concurrently, malformed event input, the full success lifecycle, `404` on
+unknown transactions, transaction filters and pagination, and all reconciliation
+discrepancy types.
 
 `postman_collection.json` also includes inline test assertions (status codes, response
 shape) runnable via Postman's Collection Runner or `newman`.
+
+### Playwright end-to-end tests
+
+Install the browser once after installing `requirements.txt`:
+
+```bash
+python -m playwright install chromium
+```
+
+Run the browser-driven tests with:
+
+```bash
+pytest tests/e2e -v
+```
+
+The 4 E2E tests launch the API locally against a temporary SQLite database and check
+Swagger UI rendering and submission, event ingestion through reconciliation
+summary/discrepancy queries, and conflicting event-ID reuse. They do not write to the
+deployed Render service. Running `pytest -v` executes all 43 tests.
 
 ## Deployment
 
@@ -270,8 +298,8 @@ reconciliation endpoints described in this README.
 
 The live Swagger UI can be used to inspect the OpenAPI schemas and execute the primary
 workflows directly, including event ingestion, reconciliation summaries, and discrepancy
-queries. The deployed application was validated locally with the automated test suite:
-**13 tests passed**.
+queries. The local codebase was validated with the automated test suite:
+**43 tests passed** (39 API tests and 4 Playwright E2E tests).
 
 ## Assumptions & tradeoffs
 
